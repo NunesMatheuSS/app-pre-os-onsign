@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>DFS Multi Price 7 Telas FINAL</title>
+
+<!-- 
+=========================================================
+SDK ONSIGN
+Carrega o ambiente necessário para acessar:
+- signage.playbackInfo()
+- configs dinâmicas do player
+=========================================================
+-->
+{{ __loadsdk__ }}
+
+<!-- 
+=========================================================
+CONFIGURAÇÕES DO APP (EDITÁVEIS NO ONSIGN)
+=========================================================
+-->
+
+<!-- Quantidade de telas horizontais (máx 7) -->
+{{ __config__('screens_horizontal', type='number', label='Qtd telas (1 a 7)', value='1') }}
+
+<!-- Largura base de cada tela (usado para deslocamento X) -->
+{{ __config__('screen_width', type='number', label='Largura base', value='1280') }}
+
+<!-- XML opcional (fallback caso player não tenha xml_url) -->
+{{ __config__('xml_address', label='XML (opcional)', type='url', optional=true) }}
+
+<!-- Fonte principal -->
+{{ __config__('text_font', type='font', label='Fonte', optional=true) }}
+
+<!-- Estilo padrão -->
+{{ __config__('font_size', type='number', label='Fonte padrão', value='60') }}
+{{ __config__('font_color', type='color', label='Cor padrão', value='#FFFFFF') }}
+
+<!-- Configuração para itens indisponíveis -->
+{{ __config__('unavailable_text', type='text', label='Texto indisponível', value='INDISPONÍVEL', optional=true) }}
+{{ __config__('unavailable_font_size', type='number', label='Fonte indisponível', value='60', optional=true) }}
+{{ __config__('unavailable_font_color', type='color', label='Cor indisponível', value='#FFFFFF', optional=true) }}
+{{ __config__('unavailable_bg', type='color', label='Fundo indisponível', value='#000000', optional=true) }}
+
+<!-- Listas de produtos por tela -->
+{{ __config__('itens_list_1', label='Tela 1', type='paragraph') }}
+{{ __config__('itens_list_2', label='Tela 2', type='paragraph', optional=true) }}
+{{ __config__('itens_list_3', label='Tela 3', type='paragraph', optional=true) }}
+{{ __config__('itens_list_4', label='Tela 4', type='paragraph', optional=true) }}
+{{ __config__('itens_list_5', label='Tela 5', type='paragraph', optional=true) }}
+{{ __config__('itens_list_6', label='Tela 6', type='paragraph', optional=true) }}
+{{ __config__('itens_list_7', label='Tela 7', type='paragraph', optional=true) }}
+
+<!-- 
+=========================================================
+FONTE
+- Usa fonte do OnSign se definida
+- Caso contrário, usa fonte custom (.otf)
+=========================================================
+-->
+{% if text_font %}
+  {{ text_font.style }}
+{% else %}
+<style>
+@font-face {
+  font-family: Subway-Footlong;
+  src: url('{{ media["Subway-Footlong.otf"].url }}');
+}
+</style>
+{% endif %}
+
+<style>
+
+/* Reset básico */
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 
+=========================================================
+ENGINE VISUAL DOS PREÇOS
+- Todos começam invisíveis
+- Aparecem via classe .show-price
+=========================================================
+*/
+.product-price {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 0.3s linear;
+  font-weight: 800;
+
+  /* Fonte dinâmica */
+  {% if text_font %}
+    font-family: {{ text_font.family }};
+  {% else %}
+    font-family: Subway-Footlong, Arial;
+  {% endif %}
+}
+
+/* Estado visível */
+.show-price {
+  opacity: 1;
+}
+
+/* Estilo adicional para indisponível */
+.unavailable {
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+</style>
+</head>
+
+<body>
+
+<!-- 
+=========================================================
+INPUTS OCULTOS (listas vindas do OnSign)
+Cada textarea representa uma tela
+=========================================================
+-->
+<textarea id="list1" hidden>{{ itens_list_1 }}</textarea>
+<textarea id="list2" hidden>{{ itens_list_2 }}</textarea>
+<textarea id="list3" hidden>{{ itens_list_3 }}</textarea>
+<textarea id="list4" hidden>{{ itens_list_4 }}</textarea>
+<textarea id="list5" hidden>{{ itens_list_5 }}</textarea>
+<textarea id="list6" hidden>{{ itens_list_6 }}</textarea>
+<textarea id="list7" hidden>{{ itens_list_7 }}</textarea>
+
+<script>
+
+/* =========================================================
+CONFIGURAÇÕES GLOBAIS
+========================================================= */
+
+const screens = Math.min(7, parseInt('{{ screens_horizontal }}', 10));
+const baseWidth = parseInt('{{ screen_width }}', 10);
+
+const defaultFontSize = parseInt('{{ font_size }}', 10);
+const defaultFontColor = '{{ font_color }}';
+
+const unavailableText = '{{ unavailable_text }}';
+const unavailableFontSize = parseInt('{{ unavailable_font_size }}', 10);
+const unavailableFontColor = '{{ unavailable_font_color }}';
+const unavailableBg = '{{ unavailable_bg }}';
+
+let products = [];
+let timers = []; // controle total de animações
+
+/* =========================================================
+OBTER XML DO PLAYER (OU FALLBACK)
+========================================================= */
+function getXMLUrl(){
+  try {
+    const info = JSON.parse(signage.playbackInfo());
+
+    // prioridade: XML do player
+    if (info?.player?.attrs?.xml_url) {
+      return info.player.attrs.xml_url;
+    }
+  } catch(e){}
+
+  // fallback manual
+  return '{{ xml_address }}';
+}
+
+/* =========================================================
+BUSCAR XML
+========================================================= */
+function fetchXML(){
+
+  const url = getXMLUrl();
+
+  if (!url){
+    products = [];
+    render();
+    return;
+  }
+
+  // evita cache
+  const finalUrl = url + (url.includes('?') ? '&' : '?') + '_ts=' + Date.now();
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('GET', finalUrl, true);
+  xhr.overrideMimeType('text/xml');
+
+  xhr.onload = function(){
+    if (this.status >= 200 && this.status < 400){
+      const xml = new DOMParser().parseFromString(this.response, 'text/xml');
+
+      // converte todos os produtos para array
+      products = Array.from(xml.getElementsByTagName('produto'));
+    } else {
+      products = [];
+    }
+
+    render();
+  };
+
+  xhr.onerror = function(){
+    products = [];
+    render();
+  };
+
+  xhr.send();
+}
+
+/* =========================================================
+BUSCAR PRODUTO NO XML
+========================================================= */
+function getProduct(id){
+  return products.find(p =>
+    p.getElementsByTagName('id')[0]?.textContent.trim() === id
+  );
+}
+
+/* =========================================================
+LISTAS DAS TELAS
+========================================================= */
+const lists = [
+  list1, list2, list3, list4, list5, list6, list7
+].map(t => t?.value
+  ? t.value.split('\n').map(l => l.trim()).filter(Boolean)
+  : []
+);
+
+/* =========================================================
+LIMPAR TIMERS (EVITA BUG DE SOBREPOSIÇÃO)
+========================================================= */
+function clearTimers(){
+  timers.forEach(t => clearTimeout(t));
+  timers = [];
+}
+
+/* =========================================================
+RENDER PRINCIPAL
+========================================================= */
+function render(){
+
+  // limpa timers antigos
+  clearTimers();
+
+  // remove elementos antigos
+  document.querySelectorAll('.product-price').forEach(e => e.remove());
+
+  // loop de telas
+  for (let s = 0; s < screens; s++){
+
+    const list = lists[s] || [];
+
+    list.forEach(line => {
+
+      /*
+      FORMATO ESPERADO:
+      ID,X,Y,FONTE,COR,ENTRADA,SAIDA
+      */
+      const p = line.split(',');
+
+      const id = p[0];
+      const x = parseInt(p[1]) + (s * baseWidth); // deslocamento por tela
+      const y = parseInt(p[2]);
+
+      const font = parseInt(p[3]) || defaultFontSize;
+      const color = p[4] || defaultFontColor;
+
+      const entrada = parseFloat(p[5]) || 0;
+      const saida = parseFloat(p[6]) || 0;
+
+      const prod = getProduct(id);
+
+      const available = prod?.getElementsByTagName('disponivel')[0]?.textContent === 'true';
+      const value = prod?.getElementsByTagName('valor')[0]?.textContent;
+
+      const isUnavailable = !(available && value);
+
+      // cria elemento
+      const div = document.createElement('div');
+      div.className = 'product-price' + (isUnavailable ? ' unavailable' : '');
+
+      div.style.left = x + 'px';
+      div.style.top = y + 'px';
+
+      // aplica estilo baseado no estado
+      if (isUnavailable){
+        div.style.fontSize = unavailableFontSize + 'pt';
+        div.style.color = unavailableFontColor;
+        div.style.background = unavailableBg;
+        div.innerText = unavailableText;
+      } else {
+        div.style.fontSize = font + 'pt';
+        div.style.color = color;
+        div.innerText = value;
+      }
+
+      document.body.appendChild(div);
+
+      /*
+      =========================================================
+      ENGINE DE ANIMAÇÃO (ENTRADA / SAÍDA)
+      - totalmente controlada por timer
+      - evita delays acumulados
+      =========================================================
+      */
+
+      // entrada
+      const showTimer = setTimeout(() => {
+        div.classList.add('show-price');
+      }, entrada * 1000);
+
+      timers.push(showTimer);
+
+      // saída
+      if (saida > entrada){
+        const hideTimer = setTimeout(() => {
+          div.classList.remove('show-price');
+        }, saida * 1000);
+
+        timers.push(hideTimer);
+      }
+
+    });
+  }
+}
+
+/* =========================================================
+START DO APP
+========================================================= */
+window.onload = () => {
+
+  // primeira carga
+  setTimeout(fetchXML, 500);
+
+  // atualização contínua
+  setInterval(fetchXML, 30000);
+};
+
+</script>
+
+</body>
+</html>
